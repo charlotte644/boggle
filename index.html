@@ -377,7 +377,7 @@ function tick(){
   if(p==='results')drawResults();
 }
 function drawChoose(t){
-  const m=mine(),others=S.players.filter(x=>x.on&&x.k!==S.me),wait=S.players.filter(x=>x.on&&!x.c).map(x=>x.n),ready=S.players.filter(x=>x.on&&x.c==='r').map(x=>x.n);
+  const m=mine(),others=S.players.filter(x=>x.on&&x.k!==S.me),wait=S.players.filter(x=>x.w).map(x=>x.n),ready=S.players.filter(x=>!x.left&&x.c==='r').map(x=>x.n);
   const set=(e,v)=>{if(e.textContent!==v)e.textContent=v;};
   set($('chooseT'),phase==='results'?'Ready for the next round?':'Are you ready?');
   $('ready').classList.toggle('chosen',m.c==='r');set($('ready'),m.c==='r'?"You're ready":"I'm ready");
