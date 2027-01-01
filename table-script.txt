@@ -1,0 +1,179 @@
+/**
+ * Boggle live table. Keeps the current game in Google's short-term cache only:
+ * no Sheet, no emails, no personal data, nothing kept after about 6 hours.
+ * The page posts {a, room, pid, name, r, w, f}; every answer is the state of the table.
+ */
+var ROUND_MS = 60000, LEAD_MS = 7000, GRACE_MS = 9000, HERE_MS = 25000, CHOOSE_MS = 20000, MAX_PLAYERS = 30, TTL = 21600;
+var DICE = ['AAEEGN','ABBJOO','ACHOPS','AFFKPS','AOOTTW','CIMOTU','DEILRX','DELRVY',
+            'DISTTY','EEGHNW','EEINSU','EHRTVW','EIOSST','ELRTTY','HIMNQU','HLNNRZ'];
+
+function doGet() { return out_({ ok: true, game: 'boggle' }); }
+function doPost(e) {
+  try { return out_(handle(JSON.parse(e.postData.contents))); }
+  catch (err) { return out_({ error: 'busy' }); }
+}
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+function handle(d) {
+  var c = CacheService.getScriptCache();
+  var room = String(d.room || 'main').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'main';
+  var pid = String(d.pid || '');
+  if (!/^[a-z0-9]{12,40}$/.test(pid)) return { error: 'bad' };
+
+  if (d.a === 'join') locked_(function () { join_(c, room, pid, d.name); });
+  var S = load_(c, room), me = find_(S, pid);
+  if (!me) return { gone: true, now: Date.now() };
+  var now = Date.now();
+  if (d.a === 'leave') { c.put(key_('s', room, me.k), String(now - HERE_MS), 1800); return { ok: true }; }
+  c.put(key_('s', room, me.k), String(now), 1800);
+
+  if (Array.isArray(d.w) && S.round && d.r === S.round && S.out.indexOf(me.k) < 0 && now < S.startAt + ROUND_MS + GRACE_MS) saveWords_(c, room, S, me, d);
+  // ready / skip: for the next round. in: a player sitting out joins the round that is on. stop: leaves, score kept.
+  if (/^(ready|skip|in|stop|new)$/.test(d.a)) locked_(function () {
+    S = load_(c, room); var p = find_(S, pid); if (!p) return;
+    if (d.a === 'stop') { p.gone = 1; p.c = ''; c.put(key_('s', room, p.k), String(now - HERE_MS), 1800); }
+    else if (d.a === 'in') S.out = S.out.filter(function (k) { return k !== p.k; });
+    else if (on_(S)) return;
+    else if (d.a === 'new') S.players.forEach(function (q) { q.t = 0; });
+    else { p.c = d.a === 'ready' ? 'r' : 's'; if (p.c === 'r' && !S.readyAt) S.readyAt = now; }
+    if (!S.players.some(function (q) { return q.c === 'r'; })) S.readyAt = 0;
+    save_(c, room, S);
+  });
+  if (!on_(S) && S.readyAt && starters_(c, room, S)) locked_(function () {
+    S = load_(c, room); if (on_(S)) return;
+    var go = starters_(c, room, S); if (!go) return;
+    S.round++; S.board = roll_(); S.startAt = Date.now() + LEAD_MS; S.res = null; S.readyAt = 0;
+    S.out = S.players.filter(function (p) { return go.indexOf(p.k) < 0; }).map(function (p) { return p.k; });
+    S.players.forEach(function (p) { p.c = ''; });
+    save_(c, room, S);
+  });
+  if (d.a === 'stop') return { stopped: true, t: me.t };
+
+  now = Date.now();
+  if (S.round && !done_(S) && S.played !== S.round && now >= S.startAt + ROUND_MS) S = finish_(c, room, S);
+  return view_(c, room, S, pid);
+}
+
+function key_(t, room, x) { return 'bog2:' + t + ':' + room + ':' + x; }
+function load_(c, room) {
+  var s = c.get(key_('g', room, ''));
+  return s ? JSON.parse(s) : { round: 0, board: null, startAt: 0, players: [], nextK: 1, res: null, played: 0, out: [], readyAt: 0 };
+}
+function save_(c, room, S) { c.put(key_('g', room, ''), JSON.stringify(S), TTL); }
+function find_(S, pid) { return S.players.filter(function (p) { return p.pid === pid; })[0]; }
+function on_(S) { return !!S.round && !!S.board && !done_(S) && Date.now() < S.startAt + ROUND_MS + GRACE_MS; }
+/** Who plays the next round, or null if it shouldn't start yet: everyone here has chosen, or 20 seconds are up. */
+function starters_(c, room, S) {
+  var now = Date.now(), seen = seen_(c, room, S);
+  var here = S.players.filter(function (p, i) { return !p.gone && now - seen[i] < HERE_MS; });
+  var ready = here.filter(function (p) { return p.c === 'r'; });
+  if (!ready.length) return null;
+  if (now - S.readyAt < CHOOSE_MS && here.some(function (p) { return !p.c; })) return null;
+  return ready.map(function (p) { return p.k; });
+}
+function done_(S) { return !!(S.res && S.res.round === S.round); }
+function locked_(fn) {
+  var l = LockService.getScriptLock(); l.waitLock(10000);
+  try { fn(); } finally { l.releaseLock(); }
+}
+function seen_(c, room, S) {
+  var ks = S.players.map(function (p) { return key_('s', room, p.k); });
+  var got = ks.length ? c.getAll(ks) : {};
+  return S.players.map(function (p, i) { return Number(got[ks[i]] || 0); });
+}
+
+function join_(c, room, pid, name) {
+  var S = load_(c, room), now = Date.now();
+  name = String(name || '').replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Player';
+  var seen = seen_(c, room, S);
+  // forget people who left over half an hour ago; an empty table starts a fresh game
+  S.players = S.players.filter(function (p, i) { return p.pid === pid || now - seen[i] < 1800000; });
+  if (!S.players.length) { S.res = null; S.startAt = 0; S.played = S.round; S.board = null; S.out = []; S.readyAt = 0; }
+  var me = find_(S, pid);
+  if (!me) {
+    if (S.players.length >= MAX_PLAYERS) return;
+    me = { pid: pid, k: S.nextK++, n: '', t: 0, c: '' }; S.players.push(me);
+  }
+  if (me.gone) S.out = S.out.filter(function (k) { return k !== me.k; });   // back after Stop playing: straight in
+  me.gone = 0;
+  var taken = S.players.filter(function (p) { return p !== me; }).map(function (p) { return p.n.toLowerCase(); });
+  var n = name, i = 2;
+  while (taken.indexOf(n.toLowerCase()) >= 0) n = name + ' ' + i++;
+  me.n = n;
+  save_(c, room, S);
+}
+
+function roll_() {
+  var o = DICE.slice(), i, j, t;
+  for (i = o.length - 1; i > 0; i--) { j = Math.floor(Math.random() * (i + 1)); t = o[i]; o[i] = o[j]; o[j] = t; }
+  return o.map(function (d) { var x = d[Math.floor(Math.random() * 6)]; return x === 'Q' ? 'Qu' : x; });
+}
+
+/** Can this word be traced on this board? Anything else is ignored. */
+function onBoard_(board, w) {
+  var f = board.map(function (x) { return x.toLowerCase(); });
+  function go(i, at, used) {
+    if (w.substr(at, f[i].length) !== f[i]) return false;
+    at += f[i].length; if (at === w.length) return true;
+    used |= 1 << i;
+    for (var j = 0; j < 16; j++) {
+      if (used & (1 << j) || Math.abs((j >> 2) - (i >> 2)) > 1 || Math.abs((j & 3) - (i & 3)) > 1) continue;
+      if (go(j, at, used)) return true;
+    }
+    return false;
+  }
+  for (var i = 0; i < 16; i++) if (go(i, 0, 0)) return true;
+  return false;
+}
+
+/** Words are kept apart from the table, so nobody is sent anyone else's until time is up. */
+function saveWords_(c, room, S, me, d) {
+  var k = key_('w', room, S.round + ':' + me.k), old = c.get(k);
+  if (old && JSON.parse(old).f) return;
+  var had = {}, w = [];
+  d.w.slice(0, 200).forEach(function (x) {
+    var t = String(x[0] || '').toLowerCase();
+    if (!/^[a-z]{4,17}$/.test(t) || had[t] || !onBoard_(S.board, t)) return;
+    had[t] = 1; w.push([t, x[1] ? 1 : 0]);
+  });
+  c.put(k, JSON.stringify({ w: w, f: !!d.f }), 1800);
+}
+
+/** Once everyone's words are in (or 9 seconds have passed): strike shared words and add up. */
+function finish_(c, room, S) {
+  var now = Date.now(), seen = seen_(c, room, S);
+  var ks = S.players.map(function (p) { return key_('w', room, S.round + ':' + p.k); });
+  var got = ks.length ? c.getAll(ks) : {};
+  var sub = ks.map(function (k) { return got[k] ? JSON.parse(got[k]) : null; });
+  var waiting = S.players.some(function (p, i) { return !p.gone && S.out.indexOf(p.k) < 0 && now - seen[i] < HERE_MS && !(sub[i] && sub[i].f); });
+  if (waiting && now < S.startAt + ROUND_MS + GRACE_MS) return S;
+  var round = S.round;
+  locked_(function () {
+    S = load_(c, room);
+    if (S.round !== round || done_(S)) return;
+    var count = {}, rows = [];
+    sub.forEach(function (s) { if (s) s.w.forEach(function (x) { count[x[0]] = (count[x[0]] || 0) + 1; }); });
+    ks.forEach(function (k, i) {
+      var id = Number(k.split(':').pop()), p = S.players.filter(function (q) { return q.k === id; })[0];
+      if (!sub[i] || !p) return;
+      var w = sub[i].w.map(function (x) { return [x[0], x[1], count[x[0]] > 1 ? 1 : 0]; });
+      var s = w.filter(function (x) { return x[1] && !x[2]; }).length;
+      p.t += s; rows.push({ k: p.k, n: p.n, s: s, t: p.t, w: w });
+    });
+    rows.sort(function (a, b) { return b.s - a.s; });
+    S.res = { round: round, rows: rows }; S.played = round;
+    save_(c, room, S);
+  });
+  return S;
+}
+
+function view_(c, room, S, pid) {
+  var seen = seen_(c, room, S), now = Date.now(), me = find_(S, pid);
+  return {
+    now: now, me: me && me.k, round: S.round, board: S.board,
+    startAt: S.startAt, endAt: S.startAt ? S.startAt + ROUND_MS : 0,
+    players: S.players.map(function (p, i) { return { k: p.k, n: p.n, t: p.t, c: p.c, left: !!p.gone, out: S.out.indexOf(p.k) >= 0, on: !p.gone && (p.pid === pid || now - seen[i] < HERE_MS) }; }),
+    goBy: S.readyAt ? S.readyAt + CHOOSE_MS : 0,
+    res: done_(S) ? S.res : null
+  };
+}
