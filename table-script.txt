@@ -79,7 +79,7 @@ function locked_(fn) {
 function seen_(c, room, S) {
   var ks = S.players.map(function (p) { return key_('s', room, p.k); });
   var got = ks.length ? c.getAll(ks) : {};
-  return S.players.map(function (p, i) { return Number(got[ks[i]] || 0); });
+  return S.players.map(function (p, i) { return Number(got[ks[i]] || p.at || 0); });   // p.at: only just joined
 }
 
 function join_(c, room, pid, name) {
@@ -95,7 +95,8 @@ function join_(c, room, pid, name) {
     me = { pid: pid, k: S.nextK++, n: '', t: 0, c: '' }; S.players.push(me);
   }
   if (me.gone) S.out = S.out.filter(function (k) { return k !== me.k; });   // back after Stop playing: straight in
-  me.gone = 0;
+  me.gone = 0; me.at = now;
+  c.put(key_('s', room, me.k), String(now), 1800);
   var taken = S.players.filter(function (p) { return p !== me; }).map(function (p) { return p.n.toLowerCase(); });
   var n = name, i = 2;
   while (taken.indexOf(n.toLowerCase()) >= 0) n = name + ' ' + i++;
