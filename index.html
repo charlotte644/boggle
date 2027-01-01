@@ -207,6 +207,7 @@ async function act(a){
 /* ---------- joining ---------- */
 $('name').value=store(localStorage,'bogName')||'';
 async function join(){
+  lastTap=Date.now();
   $('joinB').disabled=true;$('joinB').textContent='Joining…';$('joinMsg').textContent='';
   try{
     let d;try{d=await send('join');}catch(e){d=await send('join');}
