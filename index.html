@@ -37,6 +37,7 @@ button:disabled{opacity:.5;cursor:default}
 #joinMsg{color:var(--up);min-height:1.4em}
 
 #table{display:flex;flex-direction:column;gap:12px}
+#still{background:#5c4514;border-radius:12px;padding:8px 14px;text-align:center}
 #net{background:#5a2b2b;border-radius:12px;padding:8px 14px;text-align:center;font-size:15px}
 .players{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
 .pl{display:flex;align-items:center;gap:8px;padding:4px 5px 4px 13px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid var(--line);font-size:15px}
@@ -110,6 +111,7 @@ button.chip{min-height:40px}
 
 <div id="table" hidden>
   <div id="net" role="status" hidden>Lost the connection. Trying again…</div>
+  <div id="still" role="alert" hidden>Still playing? Tap the screen, or you'll be taken out of the game shortly.</div>
   <div class="players" id="players"></div>
   <p id="alone" hidden>No other players yet.</p>
   <h2 id="win" role="status" hidden></h2>
@@ -144,12 +146,14 @@ let pid=store(sessionStorage,'bogPid');
 if(!pid){pid=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,'0')).join('');store(sessionStorage,'bogPid',pid);}
 let S=null,joined=false,name='',offset=0,bestRtt=1e9,lastNow=0,fails=0;
 let words=[],wRound=0,finalSent=0,phase='',drawn='',warned=0,ended=0;
-const now=()=>Date.now()+offset;
+let lastTap=Date.now();
+const IDLE=300000,now=()=>Date.now()+offset;
+['pointerdown','keydown'].forEach(t=>document.addEventListener(t,()=>{lastTap=Date.now();},true));
 $('ring').style.strokeDasharray=C;
 
 /* ---------- talking to the table ---------- */
 async function send(a,extra){
-  const body=JSON.stringify(Object.assign({a,room:ROOM,pid,name},extra)),t0=Date.now();
+  const body=JSON.stringify(Object.assign({a,v:2,i:a==='join'?0:Date.now()-lastTap,room:ROOM,pid,name},extra)),t0=Date.now();
   let d;
   if(window.LOCAL_TABLE)d=await window.LOCAL_TABLE(body);
   else{
@@ -185,9 +189,10 @@ async function poll(){
   if(busy){again=true;return;}
   busy=true;
   try{
-    const p=payload();let d=await send('poll',p);
-    if(d.gone&&joined)d=await send('join');
-    fails=0;if(joined)take(d);
+    const away=Date.now()-lastTap,d=await send('poll',payload());
+    fails=0;
+    if(d.gone&&joined){busy=false;leaveTable(away>=IDLE-5000?'You were taken out of the game after 5 minutes without playing. Join again whenever you like.':'The game has been started afresh. Join again to play.');return;}
+    if(joined)take(d);
   }catch(e){fails++;}
   busy=false;$('net').hidden=fails<2;
   const wait=again?50:fails?2000:phase==='wait'?1000:phase==='play'||phase==='count'?6000:document.hidden?12000:2500;
@@ -342,6 +347,7 @@ function chip(w,cls,tag){const c=document.createElement(tag||'span');c.className
 /* ---------- the screen ---------- */
 function tick(){
   if(!S)return;
+  $('still').hidden=Date.now()-lastTap<IDLE-45000;
   const t=now();
   const sit=mine().out&&S.round&&S.board&&!S.res&&t<S.endAt+10000;
   const p=sit?'out':!S.round||!S.board?'lobby':S.res?'results':t<S.startAt?'count':t<S.endAt?'play':t<S.endAt+25000?'wait':'lobby';
@@ -441,11 +447,14 @@ $('ready').onclick=()=>{unlock();if(mine().c!=='r')act('ready');};
 $('skip').onclick=()=>act('skip');
 $('joinIn').onclick=()=>{unlock();act('in');};
 $('stop').onclick=async()=>{
-  const t=mine().t||0;joined=false;clearTimeout(timer);store(sessionStorage,'bogIn','');wake(false);
-  $('table').hidden=true;$('join').hidden=false;S=null;phase='';lastNow=0;plKey='';wRound=0;document.body.className='';
-  $('joinMsg').textContent='';$('bye').textContent=`Thanks for playing. You finished on ${t} ${t===1?'point':'points'}. Join again any time and carry on from there.`;$('bye').hidden=false;window.scrollTo(0,0);
+  const t=mine().t||0;leaveTable(`Thanks for playing. You finished on ${t} ${t===1?'point':'points'}. Join again any time.`);
   try{await send('stop');}catch(e){try{await send('stop');}catch(e2){}}
 };
+function leaveTable(msg){
+  joined=false;clearTimeout(timer);store(sessionStorage,'bogIn','');wake(false);
+  $('table').hidden=true;$('join').hidden=false;S=null;phase='';lastNow=0;plKey='';wRound=0;document.body.className='';
+  $('joinMsg').textContent='';$('bye').textContent=msg;$('net').hidden=$('still').hidden=true;$('bye').hidden=false;window.scrollTo(0,0);
+}
 $('reset').onclick=()=>{if(confirm("Set everyone's score back to zero?"))act('new');};
 $('share').onclick=async()=>{
   const url=location.href.split('#')[0],b=$('share');
