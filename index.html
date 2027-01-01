@@ -377,16 +377,17 @@ function tick(){
   if(p==='results')drawResults();
 }
 function drawChoose(t){
-  const m=mine(),others=S.players.filter(x=>x.on&&x.k!==S.me),wait=S.players.filter(x=>x.on&&!x.c).map(x=>x.n),secs=Math.max(0,Math.ceil((S.goBy-t)/1000));
+  const m=mine(),others=S.players.filter(x=>x.on&&x.k!==S.me),wait=S.players.filter(x=>x.on&&!x.c).map(x=>x.n),ready=S.players.filter(x=>x.on&&x.c==='r').map(x=>x.n);
   const set=(e,v)=>{if(e.textContent!==v)e.textContent=v;};
   set($('chooseT'),phase==='results'?'Ready for the next round?':'Are you ready?');
   $('ready').classList.toggle('chosen',m.c==='r');set($('ready'),m.c==='r'?"You're ready":"I'm ready");
   $('skip').setAttribute('aria-pressed',m.c==='s');set($('skip'),m.c==='s'?'Skipping this round':'Skip this round');
   let w='';
-  if(m.c==='r')w=wait.length?`Waiting for ${wait.join(', ')}. Starting in ${secs} seconds at the latest.`:'Starting…';
-  else if(m.c==='s')w=S.goBy?'The others are about to start.':others.length?'Nobody else is ready yet. Tap I\'m ready if you change your mind.':'Tap I\'m ready when you want to play.';
-  else if(S.goBy)w=`${S.players.filter(x=>x.c==='r').map(x=>x.n).join(', ')} ready. Choose within ${secs} seconds or you'll sit this one out.`;
+  if(m.c==='r')w=wait.length?`Waiting for ${wait.join(', ')} to be ready.`:'Starting…';
+  else if(m.c==='s')w=ready.length?(wait.length?`Waiting for ${wait.join(', ')} to be ready.`:'The others are about to start.'):others.length?'Nobody else is ready yet. Tap I\'m ready if you change your mind.':'Tap I\'m ready when you want to play.';
+  else if(ready.length)w=`${ready.join(', ')} ready. The round starts when everyone is.`;
   else if(!others.length)w='You can play on your own, or invite someone.';
+  else w='The round starts when everyone is ready.';
   set($('chooseW'),w);
 }
 let plKey='';

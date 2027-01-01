@@ -3,7 +3,7 @@
  * no Sheet, no emails, no personal data, nothing kept after about 6 hours.
  * The page posts {a, room, pid, name, r, w, f}; every answer is the state of the table.
  */
-var ROUND_MS = 60000, LEAD_MS = 7000, GRACE_MS = 9000, HERE_MS = 25000, CHOOSE_MS = 20000, MAX_PLAYERS = 30, TTL = 21600;
+var ROUND_MS = 60000, LEAD_MS = 7000, GRACE_MS = 9000, HERE_MS = 25000, MAX_PLAYERS = 30, TTL = 21600;
 var DICE = ['AAEEGN','ABBJOO','ACHOPS','AFFKPS','AOOTTW','CIMOTU','DEILRX','DELRVY',
             'DISTTY','EEGHNW','EEINSU','EHRTVW','EIOSST','ELRTTY','HIMNQU','HLNNRZ'];
 
@@ -62,13 +62,13 @@ function load_(c, room) {
 function save_(c, room, S) { c.put(key_('g', room, ''), JSON.stringify(S), TTL); }
 function find_(S, pid) { return S.players.filter(function (p) { return p.pid === pid; })[0]; }
 function on_(S) { return !!S.round && !!S.board && !done_(S) && Date.now() < S.startAt + ROUND_MS + GRACE_MS; }
-/** Who plays the next round, or null if it shouldn't start yet: everyone here has chosen, or 20 seconds are up. */
+/** Who plays the next round, or null if it shouldn't start yet: it waits until everyone here has said ready (or skip). */
 function starters_(c, room, S) {
   var now = Date.now(), seen = seen_(c, room, S);
   var here = S.players.filter(function (p, i) { return !p.gone && now - seen[i] < HERE_MS; });
   var ready = here.filter(function (p) { return p.c === 'r'; });
   if (!ready.length) return null;
-  if (now - S.readyAt < CHOOSE_MS && here.some(function (p) { return !p.c; })) return null;
+  if (here.some(function (p) { return !p.c; })) return null;
   return ready.map(function (p) { return p.k; });
 }
 function done_(S) { return !!(S.res && S.res.round === S.round); }
@@ -174,7 +174,6 @@ function view_(c, room, S, pid) {
     now: now, me: me && me.k, round: S.round, board: S.board,
     startAt: S.startAt, endAt: S.startAt ? S.startAt + ROUND_MS : 0,
     players: S.players.map(function (p, i) { return { k: p.k, n: p.n, t: p.t, c: p.c, left: !!p.gone, out: S.out.indexOf(p.k) >= 0, on: !p.gone && (p.pid === pid || now - seen[i] < HERE_MS) }; }),
-    goBy: S.readyAt ? S.readyAt + CHOOSE_MS : 0,
     res: done_(S) ? S.res : null
   };
 }
